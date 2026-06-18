@@ -169,17 +169,26 @@ document.addEventListener('DOMContentLoaded', () => {
         const counters = document.querySelectorAll('.counter');
         const username = 'Karthikn-code';
         const dynamicBars = document.getElementById('dynamic-skill-bars');
+        const indexLangs = document.getElementById('dynamic-languages-index');
+        const aboutLangs = document.getElementById('dynamic-languages-about');
+        const indexTopics = document.getElementById('dynamic-topics-index');
+        const aboutTopics = document.getElementById('dynamic-topics-about');
+        
+        const elLines = document.getElementById('stat-lines');
+        const elCommits = document.getElementById('stat-commits');
+        const elProjects = document.getElementById('stat-projects');
 
-        // Define fallback bars globally in this function's scope so both the logic and the catch blocks can call it
+        const CACHE_KEY = 'github_portfolio_stats_cache';
+        const CACHE_DURATION = 24 * 60 * 60 * 1000; // 24 hours in ms
+
+        // Define fallback bars globally in this function's scope
         const renderFallbackBars = () => {
             if (!dynamicBars) return;
             const fallbackSkills = [
-                { name: "JavaScript", percentage: 90 },
-                { name: "HTML", percentage: 85 },
-                { name: "CSS", percentage: 82 },
-                { name: "Python", percentage: 78 },
-                { name: "TypeScript", percentage: 70 },
-                { name: "Jupyter Notebook", percentage: 65 }
+                { name: "TypeScript", percentage: 55 },
+                { name: "HTML", percentage: 20 },
+                { name: "CSS", percentage: 17 },
+                { name: "JavaScript", percentage: 8 }
             ];
 
             dynamicBars.innerHTML = '';
@@ -208,201 +217,260 @@ document.addEventListener('DOMContentLoaded', () => {
             }, 100);
         };
 
+        const renderSkillBars = (skillPercentages) => {
+            if (!dynamicBars) return;
+            dynamicBars.innerHTML = '';
+            skillPercentages.forEach((skill, index) => {
+                const barContainer = document.createElement('div');
+                barContainer.className = 'skill-bar-container';
+                const colorClass = index < 6 ? `bar-color-${index}` : 'bar-color-default';
+
+                barContainer.innerHTML = `
+                    <div class="skill-info">
+                        <span class="skill-name">${skill.name}</span>
+                        <span class="skill-pct">${skill.percentage}%</span>
+                    </div>
+                    <div class="skill-track">
+                        <div class="skill-fill ${colorClass}" style="width: 0%" data-target-width="${skill.percentage}%"></div>
+                    </div>
+                `;
+                dynamicBars.appendChild(barContainer);
+            });
+
+            setTimeout(() => {
+                const fills = dynamicBars.querySelectorAll('.skill-fill');
+                fills.forEach(fill => {
+                    fill.style.width = fill.getAttribute('data-target-width');
+                });
+            }, 100);
+        };
+
+        const updateLanguagesUI = (languages) => {
+            if (indexLangs) {
+                indexLangs.innerHTML = '';
+                languages.forEach(lang => {
+                    const li = document.createElement('li');
+                    li.textContent = lang;
+                    indexLangs.appendChild(li);
+                });
+            }
+            if (aboutLangs) {
+                aboutLangs.innerHTML = '';
+                languages.forEach(lang => {
+                    const span = document.createElement('span');
+                    span.className = 'skill-pill';
+                    span.textContent = lang;
+                    aboutLangs.appendChild(span);
+                });
+            }
+        };
+
+        const updateTopicsUI = (topics) => {
+            if (indexTopics) {
+                indexTopics.innerHTML = '';
+                topics.forEach(topic => {
+                    const li = document.createElement('li');
+                    li.textContent = topic.charAt(0).toUpperCase() + topic.slice(1);
+                    indexTopics.appendChild(li);
+                });
+            }
+            if (aboutTopics) {
+                aboutTopics.innerHTML = '';
+                topics.forEach(topic => {
+                    const span = document.createElement('span');
+                    span.className = 'skill-pill';
+                    span.textContent = topic.charAt(0).toUpperCase() + topic.slice(1);
+                    aboutTopics.appendChild(span);
+                });
+            }
+        };
+
+        const updateCounter = (el, targetValue) => {
+            if (!el) return;
+            el.setAttribute('data-target', targetValue);
+            
+            const currentVal = parseInt(el.innerText.replace(/,/g, ''), 10) || 0;
+            if (currentVal > 0 && currentVal !== targetValue) {
+                let count = currentVal;
+                const speed = 100;
+                const inc = (targetValue - currentVal) / speed;
+                
+                const step = () => {
+                    count += inc;
+                    if ((inc > 0 && count < targetValue) || (inc < 0 && count > targetValue)) {
+                        el.innerText = Math.round(count).toLocaleString();
+                        requestAnimationFrame(step);
+                    } else {
+                        el.innerText = targetValue.toLocaleString();
+                    }
+                };
+                requestAnimationFrame(step);
+            } else if (currentVal === 0) {
+                el.innerText = "0";
+            }
+        };
+
+        const applyStats = (stats) => {
+            updateCounter(elLines, stats.linesOfCode);
+            updateCounter(elCommits, stats.totalCommits);
+            updateCounter(elProjects, stats.projectsCount);
+            
+            if (stats.languages && stats.languages.length > 0) {
+                updateLanguagesUI(stats.languages);
+            }
+            if (stats.topics && stats.topics.length > 0) {
+                updateTopicsUI(stats.topics);
+            }
+            if (stats.skillPercentages && stats.skillPercentages.length > 0) {
+                renderSkillBars(stats.skillPercentages);
+            } else {
+                renderFallbackBars();
+            }
+
+            // Start animation observer for any elements that haven't run
+            counters.forEach(counter => {
+                counterObserver.observe(counter);
+            });
+        };
+
+        // Try using cached data
+        let cached = null;
         try {
+            const cachedRaw = localStorage.getItem(CACHE_KEY);
+            if (cachedRaw) {
+                cached = JSON.parse(cachedRaw);
+            }
+        } catch (e) {
+            console.warn("Failed to read stats cache", e);
+        }
+
+        const isCacheValid = cached && (Date.now() - cached.timestamp < CACHE_DURATION);
+
+        if (isCacheValid) {
+            console.log("Using cached GitHub portfolio stats.");
+            applyStats(cached);
+            return;
+        }
+
+        // Cache is expired or missing, fetch fresh stats
+        try {
+            console.log("Fetching fresh GitHub portfolio stats...");
+            
             // 1. Fetch User Data (Projects count)
             const userRes = await fetch(`https://api.github.com/users/${username}`);
+            if (!userRes.ok) throw new Error(`User API response: ${userRes.status}`);
             const userData = await userRes.json();
-            const projectsCount = userData.public_repos || 13; // default fallback
+            const projectsCount = userData.public_repos || 13;
 
-            // 2. Fetch Repos sizes and extract technical skills (languages + topics)
+            // 2. Fetch Repos
             const reposRes = await fetch(`https://api.github.com/users/${username}/repos?per_page=100`);
+            if (!reposRes.ok) throw new Error(`Repos API response: ${reposRes.status}`);
             const reposData = await reposRes.json();
 
-            let totalSize = 11000;
+            if (!Array.isArray(reposData)) throw new Error("Invalid repos data");
+
+            const originalRepos = reposData.filter(repo => !repo.fork);
             const uniqueLanguages = new Set();
             const uniqueTopics = new Set();
 
-            if (Array.isArray(reposData)) {
-                // Filter out forked repositories so they do not skew the coding statistics
-                const originalRepos = reposData.filter(repo => !repo.fork);
-                
-                totalSize = originalRepos.reduce((acc, repo) => acc + (repo.size || 0), 0);
-
-                originalRepos.forEach(repo => {
-                    if (repo.language) {
-                        uniqueLanguages.add(repo.language);
-                    }
-                    if (repo.topics && Array.isArray(repo.topics)) {
-                        repo.topics.forEach(topic => uniqueTopics.add(topic));
-                    }
-                });
-            } else {
-                uniqueLanguages.add("JavaScript");
-                uniqueLanguages.add("HTML");
-                uniqueLanguages.add("CSS");
-                uniqueLanguages.add("Python");
-                uniqueTopics.add("Node.js");
-                uniqueTopics.add("Express.js");
-                uniqueTopics.add("React.js");
-            }
-
-            // 3. Populate dynamic Languages in index.html and about.html
-            const indexLangs = document.getElementById('dynamic-languages-index');
-            const aboutLangs = document.getElementById('dynamic-languages-about');
-
-            if (uniqueLanguages.size > 0) {
-                if (indexLangs) {
-                    indexLangs.innerHTML = '';
-                    uniqueLanguages.forEach(lang => {
-                        const li = document.createElement('li');
-                        li.textContent = lang;
-                        indexLangs.appendChild(li);
-                    });
+            originalRepos.forEach(repo => {
+                if (repo.language) {
+                    uniqueLanguages.add(repo.language);
                 }
-                if (aboutLangs) {
-                    aboutLangs.innerHTML = '';
-                    uniqueLanguages.forEach(lang => {
-                        const span = document.createElement('span');
-                        span.className = 'skill-pill';
-                        span.textContent = lang;
-                        aboutLangs.appendChild(span);
-                    });
+                if (repo.topics && Array.isArray(repo.topics)) {
+                    repo.topics.forEach(topic => uniqueTopics.add(topic));
                 }
-            }
+            });
 
-            // 4. Populate dynamic Topics (Frameworks/Tools) in index.html and about.html
-            const indexTopics = document.getElementById('dynamic-topics-index');
-            const aboutTopics = document.getElementById('dynamic-topics-about');
+            // 3. Fetch languages for all repos to calculate exact lines of code and skill bars
+            const langPromises = originalRepos.map(repo => {
+                return fetch(repo.languages_url)
+                    .then(res => res.ok ? res.json() : {})
+                    .catch(() => ({}));
+            });
 
-            if (uniqueTopics.size > 0) {
-                if (indexTopics) {
-                    indexTopics.innerHTML = '';
-                    uniqueTopics.forEach(topic => {
-                        const li = document.createElement('li');
-                        // Make topic format nice (e.g. react-js -> React-js)
-                        li.textContent = topic.charAt(0).toUpperCase() + topic.slice(1);
-                        indexTopics.appendChild(li);
-                    });
-                }
-                if (aboutTopics) {
-                    aboutTopics.innerHTML = '';
-                    uniqueTopics.forEach(topic => {
-                        const span = document.createElement('span');
-                        span.className = 'skill-pill';
-                        span.textContent = topic.charAt(0).toUpperCase() + topic.slice(1);
-                        aboutTopics.appendChild(span);
-                    });
-                }
-            }
+            const langResults = await Promise.all(langPromises);
+            const languageBytes = {};
+            let totalBytes = 0;
 
-            // 4.5 Fetch Exact Language Bytes for Dynamic Progress Bars
-            if (dynamicBars) {
-                if (Array.isArray(reposData)) {
-                    try {
-                        const originalRepos = reposData.filter(repo => !repo.fork);
-                        const langPromises = originalRepos.map(repo => {
-                            return fetch(repo.languages_url).then(res => res.json()).catch(() => ({}));
-                        });
-
-                        const langResults = await Promise.all(langPromises);
-                        const languageBytes = {};
-                        let totalBytes = 0;
-
-                        langResults.forEach(langs => {
-                            for (const [lang, bytes] of Object.entries(langs)) {
-                                if (typeof bytes === 'number' && typeof lang === 'string') {
-                                    if (lang.toLowerCase() !== "message") {
-                                        languageBytes[lang] = (languageBytes[lang] || 0) + bytes;
-                                        totalBytes += bytes;
-                                    }
-                                }
-                            }
-                        });
-
-                        if (totalBytes > 0) {
-                            const skillPercentages = Object.entries(languageBytes)
-                                .map(([lang, bytes]) => ({
-                                    name: lang,
-                                    percentage: Math.round((bytes / totalBytes) * 100)
-                                }))
-                                .filter(skill => skill.percentage > 0)
-                                .sort((a, b) => b.percentage - a.percentage)
-                                .slice(0, 6);
-
-                            dynamicBars.innerHTML = '';
-
-                            skillPercentages.forEach((skill, index) => {
-                                const barContainer = document.createElement('div');
-                                barContainer.className = 'skill-bar-container';
-                                const colorClass = index < 6 ? `bar-color-${index}` : 'bar-color-default';
-
-                                barContainer.innerHTML = `
-                                    <div class="skill-info">
-                                        <span class="skill-name">${skill.name}</span>
-                                        <span class="skill-pct">${skill.percentage}%</span>
-                                    </div>
-                                    <div class="skill-track">
-                                        <div class="skill-fill ${colorClass}" style="width: 0%" data-target-width="${skill.percentage}%"></div>
-                                    </div>
-                                `;
-                                dynamicBars.appendChild(barContainer);
-                            });
-
-                            setTimeout(() => {
-                                const fills = dynamicBars.querySelectorAll('.skill-fill');
-                                fills.forEach(fill => {
-                                    fill.style.width = fill.getAttribute('data-target-width');
-                                });
-                            }, 100);
-                        } else {
-                            renderFallbackBars();
+            langResults.forEach(langs => {
+                for (const [lang, bytes] of Object.entries(langs)) {
+                    if (typeof bytes === 'number' && typeof lang === 'string') {
+                        if (lang.toLowerCase() !== "message") {
+                            languageBytes[lang] = (languageBytes[lang] || 0) + bytes;
+                            totalBytes += bytes;
                         }
-                    } catch (error) {
-                        console.error("Failed to load skill bars", error);
-                        renderFallbackBars();
                     }
-                } else {
-                    renderFallbackBars();
                 }
-            }
+            });
 
-            // 5. Fetch Total Commits
+            // Estimate lines of code based on code bytes:
+            // average line size across TypeScript, JavaScript, HTML, CSS is ~40 bytes
+            const linesOfCode = totalBytes > 0 ? Math.round(totalBytes / 40) : 11000;
+
+            const skillPercentages = Object.entries(languageBytes)
+                .map(([lang, bytes]) => ({
+                    name: lang,
+                    percentage: Math.round((bytes / totalBytes) * 100)
+                }))
+                .filter(skill => skill.percentage > 0)
+                .sort((a, b) => b.percentage - a.percentage)
+                .slice(0, 6);
+
+            // 4. Fetch Total Commits
             let totalCommits = 26;
             try {
                 const commitsRes = await fetch(`https://api.github.com/search/commits?q=author:${username}`, {
                     headers: { 'Accept': 'application/vnd.github.cloak-preview' }
                 });
-                const commitsData = await commitsRes.json();
-                if (commitsData && commitsData.total_count) {
-                    totalCommits = commitsData.total_count;
+                if (commitsRes.ok) {
+                    const commitsData = await commitsRes.json();
+                    if (commitsData && commitsData.total_count) {
+                        totalCommits = commitsData.total_count;
+                    }
                 }
             } catch (err) {
-                console.warn('Commits fetch skipped due to rate limit.', err);
+                console.warn('Commits fetch failed or rate limited.', err);
             }
 
-            // Update DOM data-targets securely using IDs
-            const elLines = document.getElementById('stat-lines');
-            const elCommits = document.getElementById('stat-commits');
-            const elProjects = document.getElementById('stat-projects');
+            const freshStats = {
+                linesOfCode,
+                totalCommits,
+                projectsCount,
+                languages: Array.from(uniqueLanguages),
+                topics: Array.from(uniqueTopics),
+                skillPercentages,
+                timestamp: Date.now()
+            };
 
-            if (elLines) elLines.setAttribute('data-target', totalSize); // Lines of Code (~KB)
-            if (elCommits) elCommits.setAttribute('data-target', totalCommits); // Commits
-            if (elProjects) elProjects.setAttribute('data-target', projectsCount); // Projects
+            // Save to cache
+            try {
+                localStorage.setItem(CACHE_KEY, JSON.stringify(freshStats));
+            } catch (e) {
+                console.warn("Failed to write to localStorage cache", e);
+            }
 
-            // Now attach the animation observer
-            counters.forEach(counter => {
-                counterObserver.observe(counter);
-            });
+            applyStats(freshStats);
 
         } catch (error) {
-            console.error('GitHub API error:', error);
-            // Render fallback bars securely so the section never hangs on the loader
-            renderFallbackBars();
+            console.error('GitHub API error while fetching fresh stats:', error);
             
-            // Even if it fails entirely, run animation on HTML defaults
-            counters.forEach(counter => {
-                counterObserver.observe(counter);
-            });
+            // If we have an expired cache, use it as fallback instead of layout defaults
+            if (cached) {
+                console.log("Falling back to expired cached stats.");
+                applyStats(cached);
+            } else {
+                // Otherwise fall back to defaults hardcoded in HTML
+                const fallbackStats = {
+                    linesOfCode: 11000,
+                    totalCommits: 26,
+                    projectsCount: 13,
+                    languages: ["JavaScript", "HTML", "CSS", "Python"],
+                    topics: ["Node.js", "Express.js", "React.js"],
+                    skillPercentages: []
+                };
+                applyStats(fallbackStats);
+            }
         }
     }
 
