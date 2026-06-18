@@ -168,6 +168,45 @@ document.addEventListener('DOMContentLoaded', () => {
     async function fetchGitHubStats() {
         const counters = document.querySelectorAll('.counter');
         const username = 'Karthikn-code';
+        const dynamicBars = document.getElementById('dynamic-skill-bars');
+
+        // Define fallback bars globally in this function's scope so both the logic and the catch blocks can call it
+        const renderFallbackBars = () => {
+            if (!dynamicBars) return;
+            const fallbackSkills = [
+                { name: "JavaScript", percentage: 90 },
+                { name: "HTML", percentage: 85 },
+                { name: "CSS", percentage: 82 },
+                { name: "Python", percentage: 78 },
+                { name: "TypeScript", percentage: 70 },
+                { name: "Jupyter Notebook", percentage: 65 }
+            ];
+
+            dynamicBars.innerHTML = '';
+
+            fallbackSkills.forEach((skill, index) => {
+                const colorClass = index < 6 ? `bar-color-${index}` : 'bar-color-default';
+                const barContainer = document.createElement('div');
+                barContainer.className = 'skill-bar-container';
+                barContainer.innerHTML = `
+                    <div class="skill-info">
+                        <span class="skill-name">${skill.name}</span>
+                        <span class="skill-pct">${skill.percentage}%</span>
+                    </div>
+                    <div class="skill-track">
+                        <div class="skill-fill ${colorClass}" style="width: 0%" data-target-width="${skill.percentage}%"></div>
+                    </div>
+                `;
+                dynamicBars.appendChild(barContainer);
+            });
+
+            setTimeout(() => {
+                const fills = dynamicBars.querySelectorAll('.skill-fill');
+                fills.forEach(fill => {
+                    fill.style.width = fill.getAttribute('data-target-width');
+                });
+            }, 100);
+        };
 
         try {
             // 1. Fetch User Data (Projects count)
@@ -184,9 +223,12 @@ document.addEventListener('DOMContentLoaded', () => {
             const uniqueTopics = new Set();
 
             if (Array.isArray(reposData)) {
-                totalSize = reposData.reduce((acc, repo) => acc + (repo.size || 0), 0);
+                // Filter out forked repositories so they do not skew the coding statistics
+                const originalRepos = reposData.filter(repo => !repo.fork);
+                
+                totalSize = originalRepos.reduce((acc, repo) => acc + (repo.size || 0), 0);
 
-                reposData.forEach(repo => {
+                originalRepos.forEach(repo => {
                     if (repo.language) {
                         uniqueLanguages.add(repo.language);
                     }
@@ -254,46 +296,11 @@ document.addEventListener('DOMContentLoaded', () => {
             }
 
             // 4.5 Fetch Exact Language Bytes for Dynamic Progress Bars
-            const dynamicBars = document.getElementById('dynamic-skill-bars');
             if (dynamicBars) {
-                const renderFallbackBars = () => {
-                    const fallbackSkills = [
-                        { name: "JavaScript", percentage: 90 },
-                        { name: "HTML", percentage: 85 },
-                        { name: "CSS", percentage: 82 },
-                        { name: "Python", percentage: 78 },
-                        { name: "TypeScript", percentage: 70 },
-                        { name: "Jupyter Notebook", percentage: 65 }
-                    ];
-
-                    dynamicBars.innerHTML = '';
-
-                    fallbackSkills.forEach((skill, index) => {
-                        const colorClass = index < 6 ? `bar-color-${index}` : 'bar-color-default';
-                        const barContainer = document.createElement('div');
-                        barContainer.className = 'skill-bar-container';
-                        barContainer.innerHTML = `
-                            <div class="skill-info">
-                                <span class="skill-name">${skill.name}</span>
-                                <span class="skill-pct">${skill.percentage}%</span>
-                            </div>
-                            <div class="skill-track">
-                                <div class="skill-fill ${colorClass}" style="width: 0%" data-target-width="${skill.percentage}%"></div>
-                            </div>
-                        `;
-                        dynamicBars.appendChild(barContainer);
-                    });
-
-                    setTimeout(() => {
-                        dynamicBars.querySelectorAll('.skill-fill').forEach(fill => {
-                            fill.style.width = fill.getAttribute('data-target-width');
-                        });
-                    }, 100);
-                };
-
                 if (Array.isArray(reposData)) {
                     try {
-                        const langPromises = reposData.map(repo => {
+                        const originalRepos = reposData.filter(repo => !repo.fork);
+                        const langPromises = originalRepos.map(repo => {
                             return fetch(repo.languages_url).then(res => res.json()).catch(() => ({}));
                         });
 
@@ -389,6 +396,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
         } catch (error) {
             console.error('GitHub API error:', error);
+            // Render fallback bars securely so the section never hangs on the loader
+            renderFallbackBars();
+            
             // Even if it fails entirely, run animation on HTML defaults
             counters.forEach(counter => {
                 counterObserver.observe(counter);
